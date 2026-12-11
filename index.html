@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>T9 刷卡出勤與上下車防跌提醒</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    body { font-family: sans-serif; background: #f4f6f9; display: flex; justify-content: center; padding: 24px; }
+    .card { background: white; padding: 24px 28px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); width: 520px; max-width: 94vw; }
+    h2 { margin: 0 0 4px 0; }
+    .sub { color: #888; font-size: 14px; }
+    .badge { padding: 12px; border-radius: 12px; font-size: 20px; font-weight: bold; margin: 16px 0; text-align: center; }
+    .waiting { background: #fff3cd; color: #856404; }
+    .normal { background: #d4edda; color: #155724; }
+    .alert { background: #f8d7da; color: #721c24; }
+    .demo { background: #dbeafe; color: #1e40af; }
+    .info { color: #444; font-size: 16px; line-height: 2.0; text-align: left; background: #f8f9fa; padding: 15px 18px; border-radius: 12px; }
+    .note { background: #fff8e1; border-left: 4px solid #d69e2e; padding: 10px 14px; margin: 14px 0; font-size: 14px; line-height: 1.7; }
+    .sim { background: #ebf4ff; border-left: 4px solid #2b6cb0; padding: 10px 14px; margin: 14px 0; font-size: 14px; line-height: 1.7; }
+    button { background: #2b6cb0; color: #fff; border: none; padding: 8px 14px; font-size: 14px; cursor: pointer; border-radius: 4px; margin: 4px 4px 4px 0; }
+    button:hover { background: #2c5282; }
+    button.warn { background: #c53030; }
+    #eventLog { font-family: monospace; font-size: 13px; max-height: 220px; overflow-y: auto; background: #1a202c; color: #a0aec0; padding: 10px; border-radius: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>T9 刷卡出勤與上下車防跌提醒</h2>
+    <p class="sub">RC522 RFID 刷卡出勤＋FSR 踏階墊防跌提醒｜ESP32 + RC522 + FSR + LED + 蜂鳴器</p>
+    <div id="statusBox" class="badge waiting">連線中...</div>
+    <div class="info">
+      <div>最近刷卡卡號（UID）：<strong id="lastCard">--</strong></div>
+      <div>刷卡時間：<strong id="lastCardTime">--</strong></div>
+      <div>今日刷卡次數（本頁開啟後統計）：<strong id="cardCount">0</strong></div>
+      <div>最近踏板警示時間：<strong id="lastWarn">--</strong></div>
+      <div>踏板警示次數（本頁開啟後統計）：<strong id="warnCount">0</strong></div>
+      <div>FSR 壓力讀值：<strong>--</strong>（韌體未上傳讀值，只上傳 step 事件）</div>
+      <div>最後收到訊息：<span id="lastTime">--</span></div>
+    </div>
+
+    <div class="note">
+      <strong>資料來源（以韌體 <code>T9刷卡出勤與上下車防跌提醒.ino</code> 為準）：</strong><br>
+      刷卡出勤 Topic：<code>t9/attendance</code>，Payload：<code>{"card":"&lt;卡號 HEX&gt;","time":"HH:MM:SS"}</code>（NTP 台北時間）。<br>
+      踏階防跌 Topic：<code>t9/warn</code>，Payload：<code>{"step":1}</code>。FSR（GPIO32）讀值 &gt; 閾值 1500 時 LED（GPIO25）亮、蜂鳴器（GPIO26）響 0.5 秒，2 秒內不重複觸發。<br>
+      接線以程式碼為準：RC522 CS=GPIO 5、RST=GPIO 4、SCK=18、MISO=19、MOSI=23。<br>
+      <strong>注意：</strong>韌體預設 MQTT Broker 是區網 <code>192.168.0.100:1883</code>。要讓資料出現在本頁，須把 <code>.ino</code> 的 <code>MQTT_IP</code> 改為 <code>broker.emqx.io</code> 後重新上傳韌體。卡號與長輩姓名的對照表不在韌體內，須由後端另外建立。
+    </div>
+
+    <div class="sim">
+      <strong>模擬演示（非真實感測資料）：</strong><br>
+      <button onclick="simCard()">模擬刷卡</button>
+      <button class="warn" onclick="simWarn()">模擬踏上踏板</button>
+      <div>模擬只在本頁顯示；收到真實 MQTT 訊息後自動切回真實資料。</div>
+    </div>
+
+    <h3>事件紀錄</h3>
+    <div id="eventLog">（尚無事件）</div>
+  </div>
+
+  <script>
+    const TOPIC_ATT = "t9/attendance";
+    const TOPIC_WARN = "t9/warn";
+    const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt");
+    let cardCount = 0, warnCount = 0;
+
+    function log(msg, tag) {
+      const el = document.getElementById("eventLog");
+      if (el.innerText === "（尚無事件）") el.innerText = "";
+      el.innerText = "[" + new Date().toLocaleTimeString() + "] [" + tag + "] " + msg + "\n" + el.innerText;
+    }
+    function setStatus(text, cls) {
+      const box = document.getElementById("statusBox");
+      box.className = "badge " + cls;
+      box.innerText = text;
+    }
+    function touch() { document.getElementById("lastTime").innerText = new Date().toLocaleTimeString(); }
+
+    client.on("connect", () => {
+      client.subscribe(TOPIC_ATT);
+      client.subscribe(TOPIC_WARN);
+      setStatus("已連線，等待刷卡／踏板訊號...", "waiting");
+      log("已連線至 wss://broker.emqx.io:8084/mqtt，訂閱 " + TOPIC_ATT + "、" + TOPIC_WARN, "系統");
+    });
+    client.on("message", (topic, message) => {
+      try {
+        const data = JSON.parse(message.toString());
+        touch();
+        if (topic === TOPIC_ATT) {
+          cardCount++;
+          document.getElementById("lastCard").innerText = data.card ?? "--";
+          document.getElementById("lastCardTime").innerText = data.time ?? "--";
+          document.getElementById("cardCount").innerText = cardCount;
+          setStatus("刷卡出勤：卡號 " + (data.card ?? "--"), "normal");
+          log("刷卡出勤 卡號 " + data.card + " 時間 " + data.time, "MQTT");
+        } else if (topic === TOPIC_WARN) {
+          warnCount++;
+          document.getElementById("lastWarn").innerText = new Date().toLocaleTimeString();
+          document.getElementById("warnCount").innerText = warnCount;
+          setStatus("⚠️ 長輩踏上踏板，請注意防跌！", "alert");
+          log("踏階防跌警示 step=" + (data.step ?? 1), "MQTT");
+        }
+      } catch (e) {
+        log("收到非 JSON 訊息：" + message.toString(), "MQTT");
+      }
+    });
+    client.on("error", () => setStatus("MQTT 連線失敗，請檢查網路", "waiting"));
+
+    function simCard() {
+      const hex = "0123456789ABCDEF";
+      let id = "";
+      for (let i = 0; i < 8; i++) id += hex[Math.floor(Math.random() * 16)];
+      const now = new Date();
+      const t = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
+      cardCount++;
+      document.getElementById("lastCard").innerText = id.toLowerCase();
+      document.getElementById("lastCardTime").innerText = t;
+      document.getElementById("cardCount").innerText = cardCount;
+      touch();
+      setStatus("模擬演示中（非真實資料）", "demo");
+      log("模擬刷卡 卡號 " + id.toLowerCase() + " 時間 " + t, "模擬");
+    }
+    function simWarn() {
+      warnCount++;
+      document.getElementById("lastWarn").innerText = new Date().toLocaleTimeString();
+      document.getElementById("warnCount").innerText = warnCount;
+      touch();
+      setStatus("模擬演示中（非真實資料）", "demo");
+      log("模擬踏上踏板 step=1（LED＋蜂鳴 0.5 秒）", "模擬");
+    }
+  </script>
+</body>
+</html>
