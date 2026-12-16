@@ -83,8 +83,8 @@
 上傳前先開啟 `.ino`，修改檔案上方「必改設定」區（原始值皆為佔位符，**請勿直接使用**）：
 
 ```cpp
-const char* WIFI_SSID = "WiFi名稱";   // 改為實際 Wi-Fi 名稱（僅支援 2.4 GHz，ESP32 不支援 5 GHz）
-const char* WIFI_PASS = "***";        // 改為實際 Wi-Fi 密碼
+const char* WIFI_SSID = "YOUR_WIFI_SSID";   // 改為實際 Wi-Fi 名稱（僅支援 2.4 GHz，ESP32 不支援 5 GHz）
+const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";        // 改為實際 Wi-Fi 密碼
 const char* MQTT_IP   = "192.168.0.100";  // 改為實際 MQTT Broker IP（預設埠 1883，無帳密驗證）
 const int   PRESS_TH  = 1500;         // 壓力閾值（0~4095），先跑一次看序列值再微調
 ```
