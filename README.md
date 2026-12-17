@@ -12,7 +12,21 @@
 
 - 線上儀表板（須先開 GitHub Pages）：https://tsengmo.github.io/t9-rfid-attendance-fall-alert/
 - 訂閱 MQTT Topic `t9/attendance` 與 `t9/warn`（`wss://broker.emqx.io:8084/mqtt`），即時顯示最近刷卡卡號／時間、刷卡次數與踏板防跌警示；無資料時顯示 `--`。
-- 注意：韌體預設 Broker 是區網 `192.168.0.100`，須把 `.ino` 的 `MQTT_IP` 改為 `broker.emqx.io` 後重新上傳，儀表板才收得到資料。FSR 壓力讀值未上傳，只上傳 `{"step":1}` 事件。
+- 韌體預設 Broker 為公開 `broker.emqx.io`（`MQTT_IP`），與儀表板相同；Wi-Fi 用下方三層配網，免改程式。FSR 壓力讀值未上傳，只上傳 `{"step":1}` 事件。
+
+## Wi-Fi 三層配網（免改程式換 Wi-Fi）
+
+韌體內建三層配網，換 Wi-Fi 不用改程式重新燒錄（需安裝 **WiFiManager（tzapu）** 函式庫，見下方函式庫清單）：
+
+1. **記憶上次成功網路**：Preferences 記住上次成功連上的 Wi-Fi，開機先試連 10 秒。
+2. **預設清單**：`DEFAULT_WIFI_LIST` 逐組試連（每組 10 秒）。公開版只有 placeholder（`YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD`），程式會自動跳過；自己燒錄版可填家裡／常用熱點，但**真密碼切勿推上公開 repo**。
+3. **配網熱點**：前兩層都連不上時，裝置開熱點 `T9-Setup`（密碼 `12345678`），手機連上後開 `192.168.4.1` 選網路輸密碼，成功後存入 Preferences。配網頁為繁體中文介面（中文標題＋按鈕／標籤中文化，如「設定 Wi-Fi／裝置資訊／離開／更新韌體」）。熱點開啟期間（最長 180 秒）主迴圈暫停，配網完成或逾時後恢復。
+
+已連網時可用儀表板「Wi-Fi 設定」區塊遠端掃描／切換：儀表板送 `CMD_SCAN_WIFI` 到下行 topic `t9/attendance/cmd`，裝置回 `WIFI_LIST:` 清單到 `t9/attendance`；送 `CMD_SET_WIFI:<ssid>|<password>` 試連新 Wi-Fi 15 秒，成功寫入 Preferences 並回 `WIFI_SWITCH_OK:<ssid>`，失敗自動退回原 Wi-Fi 並回 `WIFI_SWITCH_FAIL`。本模組原本沒有下行 topic，新增下行 topic `t9/attendance/cmd`（既有 topic `t9/attendance` + `/cmd`）；掃描/切換結果回傳到既有狀態 topic `t9/attendance`。既有 `t9/attendance`、`t9/warn` payload 不變。
+
+- **重置配網**：長按 BOOT 鍵（GPIO0）3 秒，清除所有配網紀錄並重啟進配網。
+- **安全注意**：遠端切換的密碼經公開 MQTT broker（broker.emqx.io）傳輸，展示／家用可接受；客戶正式部署建議改私有 broker。
+- ESP32 只支援 2.4 GHz Wi-Fi，配網時請選 2.4 GHz 網路。
 
 ## 檔案說明
 
@@ -76,16 +90,18 @@
 - 安裝以下程式庫（程式庫管理員搜尋安裝）：
   - **MFRC522**（作者 octopod）
   - **PubSubClient**（MQTT 客戶端）
+  - **WiFiManager**（作者 tzapu，三層配網用）
   - `SPI`、`WiFi`、`time` 為 ESP32 核心內建，無需另外安裝。
 
 ### 2. 修改必改設定
 
-上傳前先開啟 `.ino`，修改檔案上方「必改設定」區（原始值皆為佔位符，**請勿直接使用**）：
+上傳前先開啟 `.ino`，修改檔案上方「必改設定」區（`DEFAULT_WIFI_LIST` 為佔位符會自動跳過，不改也能用配網熱點設定 Wi-Fi）：
 
 ```cpp
-const char* WIFI_SSID = "YOUR_WIFI_SSID";   // 改為實際 Wi-Fi 名稱（僅支援 2.4 GHz，ESP32 不支援 5 GHz）
-const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";        // 改為實際 Wi-Fi 密碼
-const char* MQTT_IP   = "192.168.0.100";  // 改為實際 MQTT Broker IP（預設埠 1883，無帳密驗證）
+const WifiCred DEFAULT_WIFI_LIST[] = {
+  { "YOUR_WIFI_SSID", "YOUR_WIFI_PASSWORD" },  // 預設清單（placeholder 自動跳過；真密碼勿推公開 repo）
+};
+const char* MQTT_IP   = "broker.emqx.io";  // 改為實際 MQTT Broker IP（預設埠 1883，無帳密驗證）
 const int   PRESS_TH  = 1500;         // 壓力閾值（0~4095），先跑一次看序列值再微調
 ```
 
@@ -123,5 +139,5 @@ const int   PRESS_TH  = 1500;         // 壓力閾值（0~4095），先跑一次
 | 開發板 | ESP32 DevKit V1 |
 | 開發環境 | Arduino IDE（ESP32 Dev Module，上傳速度 115200） |
 | 感測／輸出 | RC522 RFID（MFRC522 程式庫，SPI）、FSR 壓力感測片（ADC，GPIO 32）、LED（GPIO 25）、有源蜂鳴器（GPIO 26，`tone()`） |
-| 連網／通訊 | Wi-Fi（僅 2.4 GHz）、MQTT（PubSubClient，`t9_gate`，`t9/attendance`／`t9/warn`，Broker 埠 1883）、NTP 時間同步（`pool.ntp.org`，UTC+8） |
+| 連網／通訊 | Wi-Fi（僅 2.4 GHz）、MQTT（PubSubClient、WiFiManager（tzapu），`t9_gate`，`t9/attendance`／`t9/warn`，Broker 埠 1883）、NTP 時間同步（`pool.ntp.org`，UTC+8） |
 | 語言 | C++（Arduino 框架） |
