@@ -141,3 +141,7 @@ const int   PRESS_TH  = 1500;         // 壓力閾值（0~4095），先跑一次
 | 感測／輸出 | RC522 RFID（MFRC522 程式庫，SPI）、FSR 壓力感測片（ADC，GPIO 32）、LED（GPIO 25）、有源蜂鳴器（GPIO 26，`tone()`） |
 | 連網／通訊 | Wi-Fi（僅 2.4 GHz）、MQTT（PubSubClient、WiFiManager（tzapu），`t9_gate`，`t9/attendance`／`t9/warn`，Broker 埠 1883）、NTP 時間同步（`pool.ntp.org`，UTC+8） |
 | 語言 | C++（Arduino 框架） |
+
+## 展示與下載
+
+- 下載最新版（APK／EXE）：https://github.com/tsengmo/t9-rfid-attendance-fall-alert/releases/latest
